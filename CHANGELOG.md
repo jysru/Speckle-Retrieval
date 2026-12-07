@@ -1,26 +1,72 @@
 # Changelog
 
-## Unreleased
+## 0.2 (unreleased): redesign
 
-- The NumPy implementation is no longer part of the package. It is archived,
-  unmaintained, as `legacy/speckleret_legacy`, together with the notebooks that
-  depend on it; see [legacy/README.md](legacy/README.md).
-- Plotting helpers moved to `speckleret.torch.plots` (optional `plots` extra):
-  `complex_to_hsv`, previously `speckleret.plots.complex_to_hsv`, and
-  `report_convergence_results`, previously in `speckleret.torch.retrieval`.
-  The unused NumPy-based `speckleret.torch.retrieval.show_retrieved_fields`
-  was removed.
-- Removed the `speckleret.torch.initializers` compatibility re-exports:
-  use `optimization.gradient_descent` and `optimization.PhaseOnlyOptimizer`.
-  The unused `initializers.PearsonImageLoss` and
-  `initializers.batch_pearson_images` wrappers were removed; use
-  `metrics.pearson`.
-- `PhaseOnlyOptimizer` is now only a field parameterization: its historical
-  `loss()` method and `loss_type`, `forward_model`, and `inverse_model`
-  arguments were removed. Objectives live in `MeasurementLoss` and
-  `reconstruct()`.
-- Packaging metadata moved from `setup.py` to `pyproject.toml`;
-  `requirements.txt` was removed. Runtime dependencies are reduced to PyTorch.
+The package was reorganized into small single-purpose modules with one way to do
+each thing. Numerical behavior is unchanged except where noted below; the
+notebooks reproduce their previous results.
+
+### Structure
+
+- `speckleret.torch.*` is now `speckleret.*`; the NumPy implementation and the
+  notebooks that depend on it are archived in `legacy/` (see `legacy/README.md`).
+- New modules: `propagation` (from `transforms`), `measurements`, `losses`,
+  `projections` (algorithms, from `retrieval`) and `tracking` (shared history and
+  per-image best-field bookkeeping). `retrieval` now only runs algorithms.
+- Packaging is in `pyproject.toml` only; the only runtime dependency is PyTorch,
+  matplotlib is the optional `plots` extra.
+
+### Migration
+
+| Before | Now |
+| --- | --- |
+| `retrieval.run((near, far), support, algorithm=retrieval.RAAR, algorithm_kwargs={'beta': .9}, max_iter=200)` | `retrieval.run(Constraints(near, far, support), RAAR(beta=.9), 200)` |
+| `retrieval.P_S`, `P_M`, `R_S`, `R_M`, custom `projector_*`/`reflector_*` | `Constraints.project_near`, `project_far`; subclass `Algorithm` for new updates |
+| `return_best=True`, `selection_loss=f` | `best_by=f` |
+| `metric_every` | `record_every` |
+| history `mse_fourier`, `pearson_fourier_intens`, `iterations` | `far_nmse` (normalized), `far_pcc` (correlation, not 1 - PCC), `iteration` |
+| `run(..., target_field=x)` quality histories | `callback(iteration, field)` |
+| `OSS` with `alpha`/`iteration`/`max_iter`, `oss_bandwidth` | `OSS(n_stages=...)` object; `OSS.update(x, c, alpha)` for a single step |
+| `run_restarts(magnitudes, support, n_restarts=...)` | `run_restarts(constraints, algorithm, iterations, restarts=...)` |
+| `optimization.reconstruct(..., input_type, masks, weights, gains, backgrounds)` | pass `Measurement(data, kind, mask, weight, gain, background)` objects |
+| `optimizer_class=..., optimizer_kwargs={...}` | `optimizer=partial(torch.optim.Adam, lr=...)` |
+| `max_iter`, `return_best` (AD) | `iterations`, `keep_best` |
+| `forward_model` | `forward` |
+| `loss_type='huber_amplitude', huber_delta=d` | `loss=partial(losses.huber, delta=d)` |
+| `initialization='random', generator=g`, `init_phase=p` | `init=initializers.random_phases(near, g)`, `init=torch.polar(near, p)` |
+| `rel_tol`/`patience`, `log_every`, `scheduler_factory` | `callback(step, field)` (return `True` to stop) |
+| diagnostics `initial_loss`, `final_loss`, `best_loss` | history `loss[0]`, `loss[-1]`, `best_loss` |
+| `hybrid_reconstruct(n_restarts, projection_iter, refinement_iter, projection_beta)` | `hybrid_reconstruct(restarts, projection_iterations, iterations, beta)` |
+| `transforms.angular_spectrum_transform`, `fresnel_propagation`, `propagation_transfer_function` | `propagation.angular_spectrum`, `fresnel`, `transfer_function` + `propagate` |
+| `transforms.fourier_gaussian_smoothing` | `transforms.fourier_gaussian_filter` |
+| `supports.shrinkwrap(filter_sigma=...)`, `offsets=(x, y)` | `sigma=...`, `offset=(dy, dx)` |
+| `metrics.pearson(..., inversed=True)`, `quality(..., squared, inversed)` | `1 - metrics.pearson(...)`, `metrics.quality(...)` (squared) |
+| `speckleret.torch.plots.report_convergence_results` | `speckleret.plots.plot_history` |
+
+### Behavior changes
+
+- `run_restarts` runs the restarts one after another instead of stacking them in
+  the batch: simpler, but slower for many tiny images. Each image keeps the
+  iterate with the lowest score over all iterations and restarts, for every
+  algorithm (OSS included, whose stage handoff is unchanged).
+- AD best-field tracking also considers L-BFGS line-search evaluations, and every
+  optimizer is stepped with a closure. L-BFGS gets no implicit defaults: pass
+  `line_search_fn='strong_wolfe'` (and `history_size`) explicitly.
+- Partially masked near-plane data are no longer filled with the image mean when
+  fitting only the phase; use `optimize_amplitude=True` for such data.
+- Transfer functions and filters are no longer cached; the `clear_*_cache`
+  functions are gone.
+
+### Removed
+
+- `cyclic_loss`/`inverse_model`, `optimization.gradient_descent`, `MeasurementLoss`
+  (now `Measurement` + `losses`), `PhaseOnlyOptimizer`/`ComplexFieldOptimizer`
+  (now `PhaseField`/`ComplexField`).
+- `smoothed_projection`, `metrics.weighted_phase_agreement`, `metrics.mae`,
+  `metrics.dot_product`, `transforms.resize_image`, `noise.add_complex_noise`.
+- `initializers.power_method`, `wirtinger_flow`, `gao_xu` and the deprecated
+  `spectral`, `truncated_spectral`, `orthogonal` and `fresnel_transform` aliases.
+- Most argument validation: invalid inputs now fail where they are used.
 
 ## PyTorch rewrite
 

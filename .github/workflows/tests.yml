@@ -1,4 +1,4 @@
-name: PyTorch correctness
+name: Tests
 on: [push, pull_request]
 jobs:
   cpu:
