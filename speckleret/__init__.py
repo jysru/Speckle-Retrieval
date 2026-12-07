@@ -5,6 +5,8 @@ channel is processed independently.
 
 Modules, from data to results:
 
+- `preprocessing`: experimental frames to padded amplitudes (background,
+  binning, flip/rotation/shift alignment, Fourier window size).
 - `transforms`: centered FFTs, Fourier filtering, cropping and padding.
 - `propagation`: angular-spectrum and Fresnel free-space propagation.
 - `supports`: object-plane masks (disk, threshold, shrinkwrap).

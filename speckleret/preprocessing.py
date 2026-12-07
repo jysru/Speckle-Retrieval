@@ -1,0 +1,85 @@
+"""Preparation of experimental camera frames: background, binning, alignment, padding.
+
+Frames are real intensity tensors whose last two dimensions are (H, W).
+`prepare` chains the steps and returns an [1, 1, H, W] amplitude ready for retrieval.
+"""
+import math
+
+import torch
+import torch.nn.functional as F
+
+from . import transforms
+
+
+def window_size(wavelength, focal_length, near_pixel, far_pixel):
+    """Grid size N for which one far-field DFT bin is one far camera pixel: lambda f / (dx_near dx_far).
+
+    Pixel sizes are effective: camera pixel times binning, divided by any
+    magnification between the object plane (or Fourier plane) and the camera.
+    """
+    return round(wavelength * focal_length / (near_pixel * far_pixel))
+
+
+def estimate_background(frames, threshold):
+    """Mean intensity of the dark pixels, those below ``threshold`` times the peak of the mean frame."""
+    mean_image = frames.reshape(-1, *frames.shape[-2:]).mean(dim=0)
+    dark = mean_image < threshold * mean_image.max()
+    return frames[..., dark].mean().item()
+
+
+def to_amplitude(frame, background, mode='abs'):
+    """Amplitude sqrt(I - background); negative values are folded with 'abs' or zeroed with 'clip'."""
+    corrected = frame - background
+    if mode == 'abs':
+        corrected = corrected.abs()
+    elif mode == 'clip':
+        corrected = corrected.clamp_min(0)
+    else:
+        raise ValueError("mode must be 'abs' or 'clip'")
+    return corrected.sqrt()
+
+
+def bin_image(image, factor):
+    """Average ``factor`` x ``factor`` blocks of a [N, C, H, W] image."""
+    h, w = image.shape[-2:]
+    if h % factor or w % factor:
+        raise ValueError('Image dimensions must be divisible by the bin factor.')
+    return F.avg_pool2d(image, factor)
+
+
+def align(image, flip=False, rotation=0., shift=(0., 0.)):
+    """Flip upside down, rotate about the center, then translate a [N, C, H, W] image.
+
+    rotation: angle in radians, counterclockwise as displayed (row 0 at the top).
+    shift: (dy, dx) in pixels, possibly fractional. Rotation and shift use one
+    bilinear resampling with zeros outside the image.
+    """
+    if flip:
+        image = image.flip(-2)
+    if not rotation and not any(shift):
+        return image
+
+    h, w = image.shape[-2:]
+    options = dict(device=image.device, dtype=image.dtype)
+    y = torch.arange(h, **options) - (h - 1) / 2 - shift[0]
+    x = torch.arange(w, **options) - (w - 1) / 2 - shift[1]
+    y, x = torch.meshgrid(y, x, indexing='ij')
+    cos, sin = math.cos(rotation), math.sin(rotation)
+    source_x = cos * x - sin * y   # inverse rotation of each output pixel
+    source_y = sin * x + cos * y
+    grid = torch.stack((2 * source_x / (w - 1), 2 * source_y / (h - 1)), dim=-1)
+    grid = grid.expand(image.shape[0], h, w, 2)
+    return F.grid_sample(image, grid, mode='bilinear', padding_mode='zeros', align_corners=True)
+
+
+def prepare(frame, background, size, *, bin_factor=1, flip=False, rotation=0., shift=(0., 0.), mode='abs'):
+    """Camera intensity [H, W] -> centered, zero-padded, unit-energy amplitude [1, 1, *size].
+
+    Steps: background subtraction (see `to_amplitude`), amplitude binning, `align`,
+    padding to ``size``, normalization.
+    """
+    amplitude = to_amplitude(frame.to(torch.float32), background, mode)[None, None]
+    amplitude = align(bin_image(amplitude, bin_factor), flip, rotation, shift)
+    if not torch.any(amplitude > 0):
+        raise ValueError('The prepared frame has no signal.')
+    return transforms.normalize_field(transforms.pad_to_size(amplitude, size), norm_type='energy')
