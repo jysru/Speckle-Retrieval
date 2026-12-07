@@ -1,10 +1,10 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-import speckleret.transforms as transforms
-import speckleret.metrics as metrics
-import speckleret.plots as plots
-import speckleret.supports as supports
+import speckleret_legacy.transforms as transforms
+import speckleret_legacy.metrics as metrics
+import speckleret_legacy.plots as plots
+import speckleret_legacy.supports as supports
 
 
 

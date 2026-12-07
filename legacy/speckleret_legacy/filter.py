@@ -1,6 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-import speckleret.transforms as transforms
+import speckleret_legacy.transforms as transforms
 
 
 def energy(field: np.ndarray):

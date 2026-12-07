@@ -1,11 +1,9 @@
-import torch
-import torch.nn as nn
-import torch.optim as optim
-
-from . import transforms
-from . import metrics
-
+"""Initial fields for projection and gradient reconstruction."""
 import warnings
+
+import torch
+
+from . import metrics, transforms
 
 
 def _default_ops(y_shape):
@@ -229,34 +227,3 @@ def gao_xu(y, A=None, At=None, n_iter: int = 200, step_size: float = 0.1, tau: f
         x = x - step_size * grad
 
     return x
-
-
-# Backwards-compatible names; reconstruction lives in optimization.py.
-from .optimization import gradient_descent, PhaseOnlyOptimizer
-
-
-class PearsonImageLoss(nn.Module):
-    """Compatibility wrapper around the shared population Pearson metric."""
-    def __init__(self, average_over_channels=True, average_over_batches=True,
-                 invert=True, power=1):
-        super().__init__()
-        self.average_over_channels = average_over_channels
-        self.average_over_batches = average_over_batches
-        self.invert, self.power = invert, power
-
-    def forward(self, x, y):
-        return batch_pearson_images(x.abs().pow(self.power), y.abs().pow(self.power),
-                                   self.average_over_channels, self.average_over_batches,
-                                   self.invert)
-
-
-def batch_pearson_images(x, y, average_over_channels=True,
-                         average_over_batches=True, invert=False):
-    if x.shape != y.shape or x.ndim != 4:
-        raise ValueError('Expected matching NCHW images')
-    corr = metrics.pearson(x.abs(), y.abs(), inversed=invert)[..., None, None]
-    if average_over_channels:
-        corr = corr.mean(dim=1, keepdim=True)
-    if average_over_batches:
-        corr = corr.mean()
-    return corr

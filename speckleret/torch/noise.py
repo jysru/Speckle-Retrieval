@@ -1,10 +1,7 @@
-import numpy as np
-import torch
+"""Synthetic intensity and phase noise for complex fields."""
 import math
 
-intens_noise = 0*0.003
-wavelength = 1064e-9
-phase_noise = 0 * wavelength/30
+import torch
 
 
 def add_intensity_noise(field: torch.Tensor, noise_std: float = 0.0) -> torch.Tensor:

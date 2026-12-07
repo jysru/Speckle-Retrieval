@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from speckleret.torch import initializers, optimization as opt, retrieval
+from speckleret.torch import optimization as opt, retrieval
 from speckleret.torch import supports, transforms as tf
 
 
@@ -19,17 +19,16 @@ def sample(shape=(2, 2, 5, 8), dtype=torch.complex128):
     return torch.randn(shape, dtype=dtype, generator=torch.Generator().manual_seed(18))
 
 
-def test_legacy_names_refer_to_new_module_and_lbfgs_runs():
-    assert initializers.PhaseOnlyOptimizer is opt.PhaseOnlyOptimizer
+def test_gradient_descent_wrapper_runs_lbfgs():
     x = sample((1, 1, 5, 8))
     near, far = x.abs(), tf.fourier_transform(x).abs()
-    out, history = initializers.gradient_descent(
+    out, history = opt.gradient_descent(
         near, far, optimizer_class=torch.optim.LBFGS,
         optimizer_kwargs={'max_iter': 3}, max_iter=2, return_loss=True)
     assert out.shape == x.shape and out.dtype == x.dtype
     assert len(history) == 3 and all(math.isfinite(loss) for loss in history)
-    check = opt.PhaseOnlyOptimizer(near, out.angle())
-    assert history[-1] == pytest.approx(check.loss(far).item())
+    check = opt.MeasurementLoss(far)(tf.fourier_transform(out))
+    assert history[-1] == pytest.approx(check.mean().item())
 
 
 def test_weighted_masked_loss_matches_hand_computation_and_ignores_nan_data():

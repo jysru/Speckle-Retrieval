@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 from scipy.io import loadmat
 import scipy.ndimage
 import skimage
-import speckleret
+import speckleret_legacy
 
 
 def nested_arrays_to_ndarray(nested_array, abs_if_complex: bool = True, sqrt_if_real: bool = True):
@@ -64,7 +64,7 @@ def extract_noise_correction(array,
     # Compute mask and plot
     mask = make_threshold_mask(mean_abs_norm, threshold=mask_trsh)
     if plot_mask:
-        speckleret.plots.rgb_imshow([mean_abs_norm, mask*0.2], normalize_channels=False)
+        speckleret_legacy.plots.rgb_imshow([mean_abs_norm, mask*0.2], normalize_channels=False)
         plt.title("Average amplitude + Mask")
         plt.show()
 
@@ -74,8 +74,8 @@ def extract_noise_correction(array,
     if plot_result:
         idx = np.random.randint(low=0, high=array.shape[0])
         fig, axs = plt.subplots(1, 2, figsize=(14, 5))
-        pl0 = axs[0].imshow(speckleret.transforms.pad_img(np.sqrt(array[idx, ...]), pad=1), cmap='gray')
-        pl1 = axs[1].imshow(speckleret.transforms.pad_img(np.sqrt(array_corr[idx, ...]), pad=1), cmap='gray')
+        pl0 = axs[0].imshow(speckleret_legacy.transforms.pad_img(np.sqrt(array[idx, ...]), pad=1), cmap='gray')
+        pl1 = axs[1].imshow(speckleret_legacy.transforms.pad_img(np.sqrt(array_corr[idx, ...]), pad=1), cmap='gray')
         axs[0].set_title("Amplitude example")
         axs[1].set_title("Corrected amplitude example")
         plt.colorbar(pl0, ax=axs[0])

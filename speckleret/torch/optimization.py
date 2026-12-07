@@ -136,53 +136,19 @@ class MeasurementLoss(nn.Module):
 
 
 class PhaseOnlyOptimizer(nn.Module):
-    """Supported field with measured amplitude and learnable real-valued phase.
-
-    forward_model/inverse_model are fixed callables. Only field parameters are
-    optimized; captured calibration parameters are not managed by this class.
-    """
-    def __init__(self, init_magnitude, init_phase, support=None,
-                 loss_type='amplitude_mse', forward_model=None, inverse_model=None):
+    """Supported field with measured amplitude and learnable real-valued phase."""
+    def __init__(self, init_magnitude, init_phase, support=None):
         super().__init__()
         if init_magnitude.ndim != 4 or init_phase.shape != init_magnitude.shape:
             raise ValueError('Expected matching NCHW magnitude and phase')
-        if loss_type not in LOSS_TYPES:
-            raise ValueError('Unknown loss_type')
         self.register_buffer('magnitude', init_magnitude.abs().detach().clone())
         self.register_buffer('support', torch.ones_like(init_magnitude, dtype=torch.bool)
                              if support is None else torch.as_tensor(support, device=init_magnitude.device, dtype=torch.bool))
         self.phase = nn.Parameter(init_phase.to(device=init_magnitude.device,
                                                dtype=init_magnitude.real.dtype).detach().clone())
-        self.loss_type = loss_type
-        # Do not accidentally register/optimize a user-supplied operator's weights.
-        object.__setattr__(self, 'forward_operator', transforms.fourier_transform if forward_model is None else forward_model)
-        object.__setattr__(self, 'inverse_operator', transforms.inverse_fourier_transform if forward_model is None and inverse_model is None else inverse_model)
 
     def forward(self):
         return transforms.apply_support(torch.polar(self.magnitude, self.phase), self.support)
-
-    def _loss_per_image(self, x, y):
-        # Historical model.loss interface: amplitude inputs, no detector model.
-        x, y = x.abs(), y.abs()
-        if self.loss_type in ('intensity_mse', 'pearson_intensity'):
-            x, y = x.square(), y.square()
-        if self.loss_type.startswith('pearson'):
-            return metrics.pearson(x, y, inversed=True)
-        if self.loss_type not in ('amplitude_mse', 'intensity_mse'):
-            raise ValueError('Use MeasurementLoss/reconstruct for robust or count losses')
-        return metrics.normalized_mse(x, y)
-
-    def loss(self, target_fourier_magnitude, target_magnitude=None):
-        spectrum = self.forward_operator(self())
-        loss = self._loss_per_image(spectrum, target_fourier_magnitude)
-        if target_magnitude is not None:
-            if self.inverse_operator is None:
-                raise ValueError('Cyclic loss needs an explicit inverse_model for custom propagation')
-            constrained = target_fourier_magnitude.abs() * torch.exp(1j * spectrum.angle())
-            back = self.inverse_operator(constrained)
-            target = transforms.apply_support(target_magnitude.abs(), self.support)
-            loss = .5 * (loss + self._loss_per_image(back, target))
-        return loss.mean()
 
 
 class ComplexFieldOptimizer(nn.Module):
@@ -224,6 +190,78 @@ def _initial_amplitude(term):
     return torch.where(term.valid, amplitude, torch.where(count > 0, mean, 1))
 
 
+def _plane_weights(plane_weights, optimize_amplitude):
+    """Far plane only for phase-only fits; equal planes when amplitude is learned."""
+    if plane_weights is None:
+        return (1., 1.) if optimize_amplitude else (0., 1.)
+    plane_weights = _pair(plane_weights, 'plane_weights')
+    if any(not math.isfinite(w) or w < 0 for w in plane_weights) or sum(plane_weights) == 0:
+        raise ValueError('Plane weights must be finite, nonnegative, and not both zero')
+    return plane_weights
+
+
+def _initial_phase(amplitude, init, init_phase, initialization, generator):
+    if init is not None:
+        if init.shape != amplitude.shape or init.device != amplitude.device:
+            raise ValueError('Initialization must match near-field shape and device')
+        if init_phase is not None:
+            raise ValueError('Supply init or init_phase, not both')
+        phase = init.angle().to(amplitude.dtype)
+    elif init_phase is not None:
+        phase = init_phase.to(device=amplitude.device, dtype=amplitude.dtype)
+    elif initialization == 'flat':
+        phase = torch.zeros_like(amplitude)
+    elif initialization == 'random':
+        phase = 2*torch.pi*torch.rand(amplitude.shape, device=amplitude.device,
+                                     dtype=amplitude.dtype, generator=generator) - torch.pi
+    else:
+        raise ValueError('initialization must be flat or random')
+    if phase.shape != amplitude.shape:
+        raise ValueError('Phase initialization must match near-field shape')
+    return phase
+
+
+def _check_cyclic_loss(inverse, input_type, optimize_amplitude, masks, weights, gains, backgrounds):
+    if inverse is None or input_type != 'amplitude' or optimize_amplitude:
+        raise ValueError('Cyclic loss requires phase-only amplitude data and an inverse_model')
+    calibrated = (all(m is None for m in masks) and all(w is None for w in weights)
+                  and not any(torch.as_tensor(g).ne(1).any() for g in gains)
+                  and not any(torch.as_tensor(b).ne(0).any() for b in backgrounds))
+    if not calibrated:
+        raise ValueError('Cyclic loss currently requires complete unweighted calibrated amplitudes')
+
+
+def _field_model(amplitude, phase, init, support, far, optimize_amplitude):
+    """Phase-only model, or a Cartesian complex field when amplitude is learned."""
+    if not optimize_amplitude:
+        return PhaseOnlyOptimizer(amplitude, phase, support)
+    if init is not None:
+        complex_dtype = torch.complex128 if amplitude.dtype == torch.float64 else torch.complex64
+        return ComplexFieldOptimizer(init.to(dtype=complex_dtype), support)
+    # A completely zero Cartesian field is stationary for intensity objectives
+    # even when the far detector sees light. Seed those images from measured
+    # energy instead of silently getting stuck.
+    initial = torch.polar(amplitude, phase)
+    object_mask = torch.ones_like(amplitude, dtype=torch.bool) if support is None else torch.broadcast_to(
+        torch.as_tensor(support, device=amplitude.device, dtype=torch.bool), amplitude.shape)
+    empty = transforms.apply_support(initial, object_mask).abs().square().sum((-2, -1), keepdim=True) == 0
+    energy = far.initial_amplitude().square().sum((-2, -1), keepdim=True)
+    seed = (energy / object_mask.sum((-2, -1), keepdim=True).clamp_min(1)).sqrt()
+    return ComplexFieldOptimizer(torch.where(empty, seed * torch.exp(1j*phase), initial), support)
+
+
+def _make_optimizer(model, optimizer_class, optimizer_kwargs):
+    """Returns (optimizer, is_lbfgs); L-BFGS defaults to strong-Wolfe line search."""
+    options = dict(optimizer_kwargs or {})
+    is_lbfgs = issubclass(optimizer_class, torch.optim.LBFGS)
+    if is_lbfgs:
+        options = {'lr': 1., 'max_iter': 10, 'history_size': 10,
+                   'line_search_fn': 'strong_wolfe', **options}
+    elif optimizer_kwargs is None:
+        options['lr'] = .1
+    return optimizer_class(model.parameters(), **options), is_lbfgs
+
+
 def reconstruct(measurements, support=None, *, input_type='amplitude',
                 loss_type='amplitude_mse', optimize_amplitude=False,
                 init=None, init_phase=None, initialization='flat', generator=None,
@@ -248,7 +286,8 @@ def reconstruct(measurements, support=None, *, input_type='amplitude',
     stops only after every image stalls for patience checks. Checks synchronize
     the device; the default fixed-iteration loop does not check host scalars.
     """
-    if max_iter < 0 or metric_every < 1 or log_every < 0 or scheduler_every < 1 or patience < 1 or check_every < 1:
+    if (max_iter < 0 or metric_every < 1 or log_every < 0 or scheduler_every < 1
+            or patience < 1 or check_every < 1):
         raise ValueError('Invalid iteration count or interval')
     if rel_tol is not None and (not math.isfinite(rel_tol) or rel_tol < 0):
         raise ValueError('rel_tol must be finite and nonnegative')
@@ -256,53 +295,19 @@ def reconstruct(measurements, support=None, *, input_type='amplitude',
         if isinstance(operator, nn.Module) and any(p.requires_grad for p in operator.parameters()):
             raise ValueError('Freeze operator parameters; reconstruct optimizes field parameters only')
     near, far = _terms(measurements, input_type, loss_type, masks, weights, gains, backgrounds, huber_delta)
-    plane_weights = (1., 1.) if plane_weights is None and optimize_amplitude else ((0., 1.) if plane_weights is None else _pair(plane_weights, 'plane_weights'))
-    if any(not math.isfinite(w) or w < 0 for w in plane_weights) or sum(plane_weights) == 0:
-        raise ValueError('Plane weights must be finite, nonnegative, and not both zero')
-    observed = (near.weight.sum((-2, -1)) > 0) * plane_weights[0] + (far.weight.sum((-2, -1)) > 0) * plane_weights[1]
+    plane_weights = _plane_weights(plane_weights, optimize_amplitude)
+    observed = ((near.weight.sum((-2, -1)) > 0) * plane_weights[0]
+                + (far.weight.sum((-2, -1)) > 0) * plane_weights[1])
     if (observed == 0).any():
         raise ValueError('Every image/channel needs at least one observed, weighted plane')
-    amplitude = _initial_amplitude(near)
-    if init is not None:
-        if init.shape != amplitude.shape or init.device != amplitude.device:
-            raise ValueError('Initialization must match near-field shape and device')
-        if init_phase is not None:
-            raise ValueError('Supply init or init_phase, not both')
-        phase = init.angle().to(amplitude.dtype)
-    elif init_phase is not None:
-        phase = init_phase.to(device=amplitude.device, dtype=amplitude.dtype)
-    elif initialization == 'flat':
-        phase = torch.zeros_like(amplitude)
-    elif initialization == 'random':
-        phase = 2*torch.pi*torch.rand(amplitude.shape, device=amplitude.device,
-                                     dtype=amplitude.dtype, generator=generator) - torch.pi
-    else:
-        raise ValueError('initialization must be flat or random')
-    if phase.shape != amplitude.shape:
-        raise ValueError('Phase initialization must match near-field shape')
     forward = transforms.fourier_transform if forward_model is None else forward_model
-    inverse = transforms.inverse_fourier_transform if forward_model is None and inverse_model is None else inverse_model
-    if cyclic_loss and (inverse is None or input_type != 'amplitude' or optimize_amplitude):
-        raise ValueError('Cyclic loss requires phase-only amplitude data and an inverse_model')
-    if cyclic_loss and (any(m is not None for m in masks) or any(w is not None for w in weights)
-                        or any(torch.as_tensor(g).ne(1).any() for g in gains)
-                        or any(torch.as_tensor(b).ne(0).any() for b in backgrounds)):
-        raise ValueError('Cyclic loss currently requires complete unweighted calibrated amplitudes')
-    if optimize_amplitude:
-        initial = torch.polar(amplitude, phase) if init is None else init.to(dtype=torch.complex128 if amplitude.dtype == torch.float64 else torch.complex64)
-        if init is None:
-            # A completely zero Cartesian field is stationary for intensity
-            # objectives even when the far detector sees light. Seed those
-            # images from measured energy instead of silently getting stuck.
-            object_mask = torch.ones_like(amplitude, dtype=torch.bool) if support is None else torch.broadcast_to(
-                torch.as_tensor(support, device=amplitude.device, dtype=torch.bool), amplitude.shape)
-            empty = transforms.apply_support(initial, object_mask).abs().square().sum((-2, -1), keepdim=True) == 0
-            energy = far.initial_amplitude().square().sum((-2, -1), keepdim=True)
-            seed = (energy / object_mask.sum((-2, -1), keepdim=True).clamp_min(1)).sqrt()
-            initial = torch.where(empty, seed * torch.exp(1j*phase), initial)
-        model = ComplexFieldOptimizer(initial, support)
-    else:
-        model = PhaseOnlyOptimizer(amplitude, phase, support)
+    inverse = (transforms.inverse_fourier_transform if forward_model is None and inverse_model is None
+               else inverse_model)
+    amplitude = _initial_amplitude(near)
+    phase = _initial_phase(amplitude, init, init_phase, initialization, generator)
+    if cyclic_loss:
+        _check_cyclic_loss(inverse, input_type, optimize_amplitude, masks, weights, gains, backgrounds)
+    model = _field_model(amplitude, phase, init, support, far, optimize_amplitude)
     evaluations = 0
 
     def evaluate():
@@ -325,15 +330,7 @@ def reconstruct(measurements, support=None, *, input_type='amplitude',
             value = .5 * (value + metrics.normalized_mse(back, target))
         return field, value
 
-    options = dict(optimizer_kwargs or {})
-    is_lbfgs = issubclass(optimizer_class, torch.optim.LBFGS)
-    if is_lbfgs:
-        options = {'lr': 1., 'max_iter': 10, 'history_size': 10,
-                   'line_search_fn': 'strong_wolfe', **options}
-    else:
-        if optimizer_kwargs is None:
-            options['lr'] = .1
-    optimizer = optimizer_class(model.parameters(), **options)
+    optimizer, is_lbfgs = _make_optimizer(model, optimizer_class, optimizer_kwargs)
     scheduler = None if scheduler_factory is None else scheduler_factory(optimizer)
     with torch.set_grad_enabled(not is_lbfgs):
         current, value = evaluate()
@@ -471,13 +468,8 @@ def hybrid_reconstruct(measurements, support=None, *, n_restarts=4,
     near_amp, far_amp = _initial_amplitude(expanded_near), expanded_far.initial_amplitude()
     mask = torch.ones_like(near_amp, dtype=torch.bool) if support is None else expand(torch.as_tensor(
         support, device=near_amp.device, dtype=torch.bool))
-    plane_weights = kwargs.get('plane_weights')
     optimize_amplitude = kwargs.get('optimize_amplitude', False)
-    if plane_weights is None:
-        plane_weights = (1., 1.) if optimize_amplitude else (0., 1.)
-    plane_weights = _pair(plane_weights, 'plane_weights')
-    if any(not math.isfinite(w) or w < 0 for w in plane_weights) or sum(plane_weights) == 0:
-        raise ValueError('Plane weights must be finite, nonnegative and not both zero')
+    plane_weights = _plane_weights(kwargs.get('plane_weights'), optimize_amplitude)
 
     def object_candidate(field):
         if not optimize_amplitude:

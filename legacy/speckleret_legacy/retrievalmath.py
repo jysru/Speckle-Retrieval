@@ -1,14 +1,14 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-from speckleret.metrics import pearson
-from speckleret.plots import complex_to_hsv
+from speckleret_legacy.metrics import pearson
+from speckleret_legacy.plots import complex_to_hsv
 
-import speckleret.transforms as transforms
-import speckleret.metrics as metrics
-import speckleret.plots as plots
-import speckleret.supports as supports
-import speckleret.initializers as inits
+import speckleret_legacy.transforms as transforms
+import speckleret_legacy.metrics as metrics
+import speckleret_legacy.plots as plots
+import speckleret_legacy.supports as supports
+import speckleret_legacy.initializers as inits
 
 import scipy.ndimage as ndi
 

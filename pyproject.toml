@@ -2,6 +2,33 @@
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
+[project]
+name = "speckleret"
+dynamic = ["version"]
+description = "Speckle Phase Retrieval"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Jysru", email = "jysru@pm.me" }]
+dependencies = ["torch>=2.0"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+
+[project.optional-dependencies]
+plots = ["matplotlib"]
+dev = ["pytest>=7", "numpy"]
+
+[project.urls]
+Homepage = "https://github.com/jysru/Speckle-Retrieval"
+
+[tool.setuptools.dynamic]
+version = { attr = "speckleret.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["speckleret*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

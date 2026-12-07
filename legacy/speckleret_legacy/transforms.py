@@ -1,6 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from speckleret.plots import compare_complex_fields
+from speckleret_legacy.plots import compare_complex_fields
 
 
 def apply_mask(field: np.ndarray, mask: np.ndarray):

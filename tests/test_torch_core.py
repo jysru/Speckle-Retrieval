@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from speckleret.torch import initializers as init
-from speckleret.torch import metrics, retrieval, supports, transforms as tf
+from speckleret.torch import metrics, optimization as opt, retrieval, supports, transforms as tf
 
 
 @pytest.fixture(autouse=True, scope='module')
@@ -48,15 +48,13 @@ def test_resize_preserves_center_and_exact_shape(target):
     torch.testing.assert_close(actual, expected)
 
 
-def test_pearson_normalization_constants_and_shared_loss():
+def test_pearson_normalization_and_constant_images():
     x = torch.arange(4, dtype=torch.float64).reshape(1, 1, 2, 2)
     torch.testing.assert_close(metrics.pearson(x, x), torch.ones(1, 1, dtype=x.dtype))
     torch.testing.assert_close(metrics.pearson(x, -x), -torch.ones(1, 1, dtype=x.dtype))
     assert metrics.pearson(x, torch.ones_like(x)).item() == 0
-    torch.testing.assert_close(init.batch_pearson_images(x, x, False, False),
-                               metrics.pearson(x, x)[..., None, None])
     constant = torch.ones_like(x, requires_grad=True)
-    init.PearsonImageLoss()(constant, x).backward()
+    metrics.pearson(constant, x, inversed=True).sum().backward()
     assert torch.isfinite(constant.grad).all()
 
 
@@ -239,16 +237,18 @@ def test_zero_iterations_and_kwargs_not_mutated():
 def test_cyclic_loss_enforces_fourier_magnitude_and_has_phase_gradient():
     x = field((1, 1, 5, 6))
     mag, target = x.abs(), tf.fourier_transform(x).abs()
-    phase = torch.zeros_like(mag)
-    model = init.PhaseOnlyOptimizer(mag, phase)
-    spectrum = tf.fourier_transform(model())
+    spectrum = tf.fourier_transform(torch.polar(mag, torch.zeros_like(mag)))
     back = tf.inverse_fourier_transform(target * torch.exp(1j * spectrum.angle()))
-    expected = 0.5 * (metrics.normalized_mse(spectrum, target) + metrics.normalized_mse(back, mag)).mean()
-    actual = model.loss(target, mag)
-    torch.testing.assert_close(actual, expected)
-    g_plain = torch.autograd.grad(model.loss(target), model.phase)[0]
-    g_cyclic = torch.autograd.grad(actual, model.phase)[0]
-    assert (g_cyclic - 0.5*g_plain).abs().max() > 1e-6
+    expected = 0.5 * (metrics.normalized_mse(spectrum, target) + metrics.normalized_mse(back, mag))
+    _, info = opt.reconstruct((mag, target), cyclic_loss=True, max_iter=0)
+    torch.testing.assert_close(info['initial_loss'], expected)
+    # With SGD from a flat phase, the update is -lr * gradient: the cyclic step
+    # must differ from half the plain step by the back-propagation term.
+    sgd = dict(optimizer_class=torch.optim.SGD, optimizer_kwargs={'lr': 0.1},
+               max_iter=1, return_best=False)
+    plain, _ = opt.reconstruct((mag, target), **sgd)
+    cyclic, _ = opt.reconstruct((mag, target), cyclic_loss=True, **sgd)
+    assert (cyclic.angle() - 0.5*plain.angle()).abs().max() > 1e-6
 
 
 @pytest.mark.parametrize('loss_type', ['amplitude_mse', 'intensity_mse', 'pearson_amplitude', 'pearson_intensity'])
@@ -256,13 +256,13 @@ def test_optimizer_returns_supported_field_with_final_loss(loss_type):
     x = field((1, 1, 7, 10))
     support = supports.disk_support(x, 2)
     far = tf.fourier_transform(tf.apply_support(x, support)).abs()
-    out, history = init.gradient_descent(x.abs(), far, support, max_iter=3,
+    out, history = opt.gradient_descent(x.abs(), far, support, max_iter=3,
                                         return_loss=True, metric_every=2, loss_type=loss_type)
     assert out.dtype == x.dtype
     assert torch.count_nonzero(out[~support]) == 0
     assert len(history) == 3  # initialization, iteration 2, iteration 3
-    check = init.PhaseOnlyOptimizer(x.abs(), out.angle(), support, loss_type)
-    assert history[-1] == pytest.approx(check.loss(far).item())
+    check = opt.MeasurementLoss(far, loss_type=loss_type)(tf.fourier_transform(out))
+    assert history[-1] == pytest.approx(check.mean().item())
     assert all(math.isfinite(value) for value in history)
 
 
@@ -293,7 +293,7 @@ def test_synthetic_phase_optimization_reduces_measurement_error():
     support = supports.disk_support(x, 3)
     target = tf.apply_support(x, support)
     far = tf.fourier_transform(target).abs()
-    out, history = init.gradient_descent(target.abs(), far, support, max_iter=120,
+    out, history = opt.gradient_descent(target.abs(), far, support, max_iter=120,
                                         initialization='random', generator=torch.Generator().manual_seed(4),
                                         return_loss=True, metric_every=20)
     # This nonconvex random-speckle case can stagnate; require a substantial
@@ -361,5 +361,5 @@ def test_cuda_matches_cpu_and_optimization_runs():
         actual, expected = operation(gpu).cpu(), operation(x)
         torch.testing.assert_close(actual, expected, rtol=3e-4, atol=3e-5)
     far = tf.fourier_transform(gpu).abs()
-    out = init.gradient_descent(gpu.abs(), far, max_iter=2)
+    out = opt.gradient_descent(gpu.abs(), far, max_iter=2)
     assert out.is_cuda

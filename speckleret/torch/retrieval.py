@@ -1,11 +1,9 @@
 """Batched projection algorithms and measurement-based reconstruction tracking."""
 from functools import lru_cache, partial
-from . import supports
 
 import torch
-from . import metrics
-from . import transforms
-from . import initializers
+
+from . import initializers, metrics, supports, transforms
 
 
 # Review paper: https://doi.org/10.1063/1.2403783
@@ -414,10 +412,6 @@ def _is_oss(algorithm):
     return algorithm is OSS or isinstance(algorithm, partial) and _is_oss(algorithm.func)
 
 
-def _apply_gaussian_smoothing(x, sigma):
-    return supports.gaussian_smoothing(x, sigma)
-
-
 @torch.no_grad()
 def run(magnitudes, support=None, target_field=None, init=None, algorithm=None,
         algorithm_kwargs=None, max_iter=100, *, metric_every=1,
@@ -610,78 +604,3 @@ def run_restarts(magnitudes, support=None, n_restarts=4, generator=None,
     else:
         diagnostics['mse_fourier'] = selected_loss
     return output, diagnostics
-
-
-def report_convergence_results(results: dict, yscale: str = 'log', key: str = 'pearson_fourier_intens'):
-    """Format is [iteration, N, C]"""
-
-    import matplotlib.pyplot as plt
-
-    plt.figure()
-    steps = results.get('iterations')
-    steps = None if steps is None else steps.cpu()
-    for i in range(results[key].shape[1]):
-        values = results[key][:, i, 0].cpu()
-        if steps is None:
-            plt.plot(values)
-        else:
-            plt.plot(steps, values)
-    plt.yscale(yscale)
-    plt.title('Fourier intensity evolution (1 - PCC)')
-    plt.ylabel('1 - PCC')
-    plt.xlabel('Iteration')
-    plt.grid(ls=':')
-    # plt.legend()
-
-
-
-
-def show_retrieved_fields(field, ft, x_hat, y_hat, window_crop: int = 60, power: float = 1, figsize: tuple[int, int] = (12, 7)):
-    import numpy as np
-    import matplotlib.pyplot as plt
-    from speckleret.metrics import pearson
-    from speckleret.plots import complex_to_hsv
-
-    cropped = slice(window_crop, -window_crop) if window_crop >= 1 else slice(None)
-    pcc_fourier_intensity = pearson(
-        x=np.square(np.abs(ft[cropped, cropped])),
-        y=np.square(np.abs(y_hat[cropped, cropped])),
-    )
-
-    hfig = plt.figure(figsize=figsize)
-
-    plt.suptitle(f"Phase retrieval results: Fourier intensity PCC = {pcc_fourier_intensity*100:3.4f} %\n(Brightnesses = |field|^{power})")
-    
-    plt.subplot(2, 3, 1)
-    plt.imshow(np.power(np.abs(field[cropped, cropped]), power), cmap='gray')
-    plt.axis('off')
-    plt.title('Measured NF: ' + r'$|x|$' + f'^{power}')
-
-    plt.subplot(2, 3, 2)
-    plt.imshow(np.power(np.abs(x_hat[cropped, cropped]), power), cmap='gray')
-    plt.axis('off')
-    plt.title('Retrieved NF: ' + r'$|\hat{x}|$' + f'^{power}')
-
-    plt.subplot(2, 3, 3)
-    plt.title('Retrieved NF: ' + r'$\hat{x}$')
-    plt.imshow(complex_to_hsv(np.abs(x_hat[cropped, cropped]) ** power * np.exp(1j * np.angle(x_hat[cropped, cropped])), rmin=0, rmax=np.max(np.power(np.abs(x_hat), power))))
-    plt.axis('off')
-
-    plt.subplot(2, 3, 4)
-    plt.imshow(np.power(np.abs(ft[cropped, cropped]), power), cmap='gray')
-    plt.axis('off')
-    plt.title('Measured FF: ' + r'$|y|$' + f'^{power}')
-
-    plt.subplot(2, 3, 5)
-    plt.imshow(np.power(np.abs(y_hat[cropped, cropped]), power), cmap='gray')
-    plt.axis('off')
-    plt.title('Retrieved FF: ' + r'$|\hat{y}|$' + f'^{power}')
-
-    plt.subplot(2, 3, 6)
-    plt.imshow(complex_to_hsv(np.abs(y_hat[cropped, cropped]) ** power * np.exp(1j * np.angle(y_hat[cropped, cropped])), rmin=0, rmax=np.max(np.power(np.abs(y_hat), power))))
-    plt.axis('off')
-    plt.title('Retrieved FF: ' + r'$\hat{y}$')
-
-    return hfig
-
-
