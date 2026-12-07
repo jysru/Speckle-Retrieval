@@ -8,8 +8,9 @@ notebooks reproduce their previous results.
 
 ### Structure
 
-- `speckleret.torch.*` is now `speckleret.*`; the NumPy implementation and the
-  notebooks that depend on it are archived in `legacy/` (see `legacy/README.md`).
+- `speckleret.torch.*` is now `speckleret.*`. The NumPy implementation and the
+  research notebooks built on it were removed; they remain in git history
+  (commit `c46bcf4`).
 - New modules: `propagation` (from `transforms`), `measurements`, `losses`,
   `projections` (algorithms, from `retrieval`) and `tracking` (shared history and
   per-image best-field bookkeeping). `retrieval` now only runs algorithms.

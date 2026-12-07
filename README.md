@@ -95,7 +95,6 @@ from two intensity measurements, so compare several starts.
 
 [docs/reference.md](docs/reference.md) describes the conventions and options in
 detail; [CHANGELOG.md](CHANGELOG.md) lists API changes and how to migrate.
-The former NumPy implementation is archived in [legacy/](legacy/README.md).
 
 ## Tests and benchmarks
 
