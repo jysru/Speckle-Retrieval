@@ -23,6 +23,11 @@ For a particular CUDA build, install the matching PyTorch wheel first.
 
 - [Walkthrough](notebooks/pytorch_reconstruction_walkthrough.ipynb): simulated
   speckle field (bundled data); compares AD, RAAR followed by ER, and both chained.
+- [Toy examples](notebooks/toy_examples.ipynb): Gaussian beams with polynomial
+  phases, retrieved by Fourier and by Fresnel phase retrieval; the twin ambiguity.
+- [Simulation examples](notebooks/simulation_examples.ipynb): batches of images,
+  every projection algorithm, restarts, callbacks, noisy photon counts with a
+  beam stop, and detectors at a finite distance.
 - [Experimental data](notebooks/pytorch_reconstruction_experimental.ipynb):
   hollow-core fiber camera frames, with support, algorithm, and optimizer choices.
 
