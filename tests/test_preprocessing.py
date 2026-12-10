@@ -37,7 +37,8 @@ def test_bin_image_averages_blocks_and_rejects_remainders():
 
 def test_align_flips_shifts_and_rotates():
     image = torch.rand((1, 1, 7, 7), dtype=torch.float64)
-    torch.testing.assert_close(preprocessing.align(image, flip=True), image.flip(-2))
+    torch.testing.assert_close(preprocessing.align(image, flip_ud=True), image.flip(-2))
+    torch.testing.assert_close(preprocessing.align(image, flip_lr=True), image.flip(-1))
 
     shifted = preprocessing.align(image, shift=(1., -2.))
     expected = torch.zeros_like(image)

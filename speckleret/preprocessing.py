@@ -47,15 +47,17 @@ def bin_image(image, factor):
     return F.avg_pool2d(image, factor)
 
 
-def align(image, flip=False, rotation=0., shift=(0., 0.)):
-    """Flip upside down, rotate about the center, then translate a [N, C, H, W] image.
+def align(image, flip_ud=False, flip_lr=False, rotation=0., shift=(0., 0.)):
+    """Flip (upside down, left-right), rotate about the center, then translate a [N, C, H, W] image.
 
     rotation: angle in radians, counterclockwise as displayed (row 0 at the top).
     shift: (dy, dx) in pixels, possibly fractional. Rotation and shift use one
     bilinear resampling with zeros outside the image.
     """
-    if flip:
+    if flip_ud:
         image = image.flip(-2)
+    if flip_lr:
+        image = image.flip(-1)
     if not rotation and not any(shift):
         return image
 
@@ -72,14 +74,14 @@ def align(image, flip=False, rotation=0., shift=(0., 0.)):
     return F.grid_sample(image, grid, mode='bilinear', padding_mode='zeros', align_corners=True)
 
 
-def prepare(frame, background, size, *, bin_factor=1, flip=False, rotation=0., shift=(0., 0.), mode='abs'):
+def prepare(frame, background, size, *, bin_factor=1, flip_ud=False, flip_lr=False, rotation=0., shift=(0., 0.), mode='abs'):
     """Camera intensity [H, W] -> centered, zero-padded, unit-energy amplitude [1, 1, *size].
 
     Steps: background subtraction (see `to_amplitude`), amplitude binning, `align`,
     padding to ``size``, normalization.
     """
     amplitude = to_amplitude(frame.to(torch.float32), background, mode)[None, None]
-    amplitude = align(bin_image(amplitude, bin_factor), flip, rotation, shift)
+    amplitude = align(bin_image(amplitude, bin_factor), flip_ud, flip_lr, rotation, shift)
     if not torch.any(amplitude > 0):
         raise ValueError('The prepared frame has no signal.')
     return transforms.normalize_field(transforms.pad_to_size(amplitude, size), norm_type='energy')
