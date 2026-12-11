@@ -80,7 +80,7 @@ from two intensity measurements, so compare several starts.
 | `measurements` | `Measurement`: detector image, kind (amplitude/intensity/counts), mask, weights, gain, background |
 | `losses` | Data-fidelity losses for AD (normalized MSE, Huber, Pearson, Poisson) |
 | `projections` | `Constraints` and the algorithms ER, SF, HIO, DM, ASR, HPR, RAAR, OSS |
-| `retrieval` | `run` and `run_restarts` for projection algorithms |
+| `retrieval` | `run`, `run_restarts` and `average_runs` for projection algorithms |
 | `optimization` | `reconstruct` (AD) and `hybrid_reconstruct` (RAAR restarts, then AD) |
 | `metrics` | Per-image NMSE, Pearson correlation, overlap quality, R-factor |
 | `tracking` | Histories and per-image best fields shared by all solvers |

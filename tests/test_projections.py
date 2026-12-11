@@ -5,7 +5,7 @@ import torch
 
 from conftest import cuda, random_field
 from speckleret import metrics, projections, retrieval, supports, transforms
-from speckleret.projections import ASR, DM, ER, HIO, HPR, OSS, RAAR, SF, Constraints
+from speckleret.projections import AP, ASR, DM, ER, HIO, HPR, OSS, RAAR, SF, Constraints
 
 
 def problem(shape=(2, 2, 7, 10), dtype=torch.complex128, radius=2):
@@ -54,7 +54,15 @@ def test_raar_matches_its_definition():
     torch.testing.assert_close(RAAR(beta)(x, c), expected)
 
 
-@pytest.mark.parametrize('algorithm', [ER(), SF(), HIO(), DM(), ASR(), HPR(), RAAR()])
+def test_averaged_projections_match_definition_and_fix_exact_solutions():
+    x, c = problem()
+    y = random_field()
+    expected = transforms.apply_support(.3 * c.project_near(y) + .7 * c.project_far(y), c.support)
+    torch.testing.assert_close(AP(near_weight=.3)(y, c), expected)
+    torch.testing.assert_close(AP()(x, c), x)
+
+
+@pytest.mark.parametrize('algorithm', [ER(), SF(), HIO(), DM(), ASR(), HPR(), RAAR(), AP()])
 def test_algorithms_process_images_independently(algorithm):
     x = random_field()
     c = Constraints(x.abs(), transforms.fourier_transform(x).abs(), supports.disk_support(x, 2))
@@ -103,6 +111,19 @@ def test_restarts_select_the_best_iterate_per_image():
     every_iterate = torch.cat([h['far_nmse'] for h in info['histories']])
     torch.testing.assert_close(info['score'], every_iterate.min(dim=0).values)
     torch.testing.assert_close(c.far_error(out), info['score'])
+
+
+def test_average_runs_aligns_global_phases_and_leaves_out_disagreeing_runs():
+    x = random_field((1, 1, 6, 6))
+    phases = torch.tensor([0.3, -1., 0., 2.])[:, None, None, None]
+    runs = x * torch.exp(1j * phases)
+    runs[2] = random_field((1, 1, 6, 6), seed=5)[0]
+    mean, overlap, kept = retrieval.average_runs(runs, reference=1)
+    assert kept[:, 0].tolist() == [True, True, False, True]
+    torch.testing.assert_close(mean, runs[1:2])
+    assert overlap.shape == (1, 4, 4)
+    with pytest.raises(ValueError):
+        retrieval.average_runs(random_field((3, 1, 6, 6)), min_overlap=0.99)
 
 
 def test_seeded_raar_restarts_recover_the_reference_up_to_global_phase():

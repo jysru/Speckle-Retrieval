@@ -124,6 +124,12 @@ the far amplitude, so pass a placeholder near amplitude such as
 - `retrieval.run_restarts(...)` repeats `run` from random phases and returns,
   per image, the iterate with the lowest `score` (default: far NMSE) over all
   iterations of all restarts. Restarts run one after another.
+- `retrieval.average_runs(fields, reference, min_overlap)` takes R runs of one
+  image stacked along the batch dimension (e.g. a batch of random starts),
+  leaves out the runs whose median overlap with the others is below
+  `min_overlap`, aligns the global phase of the others to run `reference`, and
+  averages them. Refine the mean with a few `ER()` updates: averaging
+  attenuates what the runs disagree on.
 
 ## Propagation and sampling
 

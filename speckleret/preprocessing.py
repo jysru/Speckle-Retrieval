@@ -20,6 +20,14 @@ def window_size(wavelength, focal_length, near_pixel, far_pixel):
     return round(wavelength * focal_length / (near_pixel * far_pixel))
 
 
+def crop(frame, size, center):
+    """Window of size=(H, W) pixels of a frame (array or tensor), centered on center=(row, column)."""
+    top, left = center[0] - size[0] // 2, center[1] - size[1] // 2
+    if top < 0 or left < 0 or top + size[0] > frame.shape[-2] or left + size[1] > frame.shape[-1]:
+        raise ValueError('The window extends beyond the frame.')
+    return frame[..., top:top + size[0], left:left + size[1]]
+
+
 def estimate_background(frames, threshold):
     """Mean intensity of the dark pixels, those below ``threshold`` times the peak of the mean frame."""
     mean_image = frames.reshape(-1, *frames.shape[-2:]).mean(dim=0)

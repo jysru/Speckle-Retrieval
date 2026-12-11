@@ -147,6 +147,22 @@ class RAAR(Algorithm):
 
 
 @dataclass
+class AP(Algorithm):
+    """Averaged projections: x <- P_support(w P_S x + (1 - w) P_M x), with w = near_weight.
+
+    Projected gradient descent on w d_S^2 + (1 - w) d_M^2, the weighted squared
+    distances to the two constraint sets. With inconsistent (noisy) data it
+    converges to a least-squares compromise between both planes, inside the
+    support, instead of satisfying one plane exactly like ER.
+    """
+    near_weight: float = 0.5
+
+    def __call__(self, x, c):
+        averaged = self.near_weight * c.project_near(x) + (1 - self.near_weight) * c.project_far(x)
+        return c.project_support(averaged)
+
+
+@dataclass
 class OSS(Algorithm):
     """Oversampling smoothness (Rodriguez et al., J. Appl. Cryst. 46, 312, 2013).
 

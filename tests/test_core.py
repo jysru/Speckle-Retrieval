@@ -161,3 +161,30 @@ def test_cuda_matches_cpu():
     for operation in (transforms.fourier_transform, supports.shrinkwrap,
                       lambda f: propagation.angular_spectrum(f, 1e-4, 1064e-9, 5e-6)):
         torch.testing.assert_close(operation(x.cuda()).cpu(), operation(x), rtol=3e-4, atol=3e-5)
+
+
+def test_remove_tilt_recenters_the_far_field_and_keeps_the_amplitude():
+    # A Gaussian beam has a compact spectrum: no wraparound biases its centroid.
+    y, x = torch.meshgrid(torch.arange(33.) - 16, torch.arange(33.) - 16, indexing='ij')
+    beam = torch.exp(-(y.square() + x.square()) / 50).to(torch.complex128)[None, None]
+    tilted = beam * torch.exp(2j * math.pi * (3 * y - 2 * x) / 33)
+    untilted = transforms.remove_tilt(tilted)
+    torch.testing.assert_close(untilted.abs(), tilted.abs())
+    torch.testing.assert_close(transforms.fourier_transform(untilted).abs(),
+                               transforms.fourier_transform(beam).abs())
+
+
+def test_radial_mean_of_a_ring_pattern():
+    image = torch.zeros(1, 1, 9, 9, dtype=torch.float64)
+    image[..., 4, 4] = 2
+    image[..., 4, 6] = 4
+    profile = transforms.radial_mean(image)[0, 0]
+    assert profile[0] == 2 and profile[2] == 4 / 12  # 12 pixels round to radius 2
+    assert profile[1] == 0 and profile[3:].abs().sum() == 0
+
+
+def test_autocorrelation_radius_of_a_disk_is_its_diameter():
+    disk = supports.disk_support(torch.zeros(2, 1, 64, 64), 6).to(torch.complex128)
+    radius = supports.autocorrelation_radius(transforms.fourier_transform(disk).abs())
+    assert radius.shape == (2, 1)
+    assert (radius - 12).abs().max() <= 1

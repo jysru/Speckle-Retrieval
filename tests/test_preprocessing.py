@@ -7,6 +7,13 @@ import torch
 from speckleret import preprocessing, transforms
 
 
+def test_crop_takes_a_centered_window_and_rejects_overflow():
+    frame = torch.arange(60.).reshape(6, 10)
+    torch.testing.assert_close(preprocessing.crop(frame, (2, 4), (3, 5)), frame[2:4, 3:7])
+    with pytest.raises(ValueError):
+        preprocessing.crop(frame, (4, 4), (1, 5))
+
+
 def test_window_size_makes_one_dft_bin_one_far_pixel():
     near_pixel, far_pixel = 6.9e-6, 6.9e-6
     n = preprocessing.window_size(561.4e-9, 100e-3, near_pixel, far_pixel)
