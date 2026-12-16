@@ -164,9 +164,11 @@ def test_cuda_matches_cpu():
 
 
 def test_remove_tilt_recenters_the_far_field_and_keeps_the_amplitude():
-    # A Gaussian beam has a compact spectrum: no wraparound biases its centroid.
-    y, x = torch.meshgrid(torch.arange(33.) - 16, torch.arange(33.) - 16, indexing='ij')
-    beam = torch.exp(-(y.square() + x.square()) / 50).to(torch.complex128)[None, None]
+    # A Gaussian beam negligible at the grid edge has a compact spectrum: no truncation
+    # or wraparound biases its centroid. Double precision throughout, like the comparison.
+    coordinates = torch.arange(33., dtype=torch.float64) - 16
+    y, x = torch.meshgrid(coordinates, coordinates, indexing='ij')
+    beam = torch.exp(-(y.square() + x.square()) / 20).to(torch.complex128)[None, None]
     tilted = beam * torch.exp(2j * math.pi * (3 * y - 2 * x) / 33)
     untilted = transforms.remove_tilt(tilted)
     torch.testing.assert_close(untilted.abs(), tilted.abs())
