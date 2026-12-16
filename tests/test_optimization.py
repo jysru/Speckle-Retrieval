@@ -5,8 +5,8 @@ import pytest
 import torch
 
 from conftest import cuda, random_field
-from speckleret import initializers, losses, metrics, optimization, supports, transforms
-from speckleret.measurements import Measurement
+from speckleret import initializers, losses, metrics, optimization, preprocessing, supports, transforms
+from speckleret.measurements import FittedDetector, Measurement
 
 LBFGS = partial(torch.optim.LBFGS, max_iter=10, line_search_fn='strong_wolfe')
 
@@ -176,3 +176,49 @@ def test_cuda_reconstruction_keeps_data_on_device():
         out, history = optimization.reconstruct((x.abs(), transforms.fourier_transform(x).abs()),
                                                 optimizer=optimizer, iterations=2)
         assert out.is_cuda and history['loss'].is_cuda
+
+
+def test_fitted_detector_starts_as_the_plain_measurement_and_rejects_unknown_corrections():
+    x = random_field((2, 1, 6, 8), seed=18)
+    measurement = Measurement(x.abs() + .1, gain=2., background=.3)
+    detector = FittedDetector(measurement, ('gain', 'background', 'blur', 'rotation'))
+    torch.testing.assert_close(detector.expected_intensity(x), measurement.expected_intensity(x))
+    torch.testing.assert_close(detector.amplitude(), measurement.amplitude())
+    with pytest.raises(ValueError, match='shift'):
+        FittedDetector(measurement, ('shift',))
+
+
+def test_detector_rotation_matches_the_alignment_convention():
+    image = torch.zeros(1, 1, 9, 9, dtype=torch.float64)
+    image[..., 4, 6] = 1  # two pixels right of the center
+    detector = FittedDetector(Measurement(image), ('rotation',))
+    with torch.no_grad():
+        detector.rotation.fill_(torch.pi / 2)
+    torch.testing.assert_close(detector.expected_intensity(image),
+                               preprocessing.align(image, rotation=torch.pi / 2), atol=1e-12, rtol=0)
+
+
+def test_reconstruct_recovers_far_detector_corrections():
+    x = random_field((2, 1, 32, 32), seed=18)
+    support = supports.disk_support(x, 4)
+    x = transforms.apply_support(x, support)
+    far_field = transforms.fourier_transform(x)
+    truth = {'gain': torch.tensor([.8, 1.3]), 'background': torch.tensor([.05, .2]),
+             'blur': torch.tensor([.5, 1.]), 'rotation': torch.tensor([.02, -.03])}
+    generator = FittedDetector(Measurement(far_field.abs()), tuple(truth))
+    with torch.no_grad():
+        for name, value in truth.items():
+            getattr(generator, name).copy_(value.reshape(2, 1, 1, 1))
+        intensity = generator.expected_intensity(far_field)
+    measured = Measurement(intensity, 'intensity')
+    out, history = optimization.reconstruct((x.abs(), measured), support, init=x, plane_weights=(1., 1.),
+                                            fit_far_detector=tuple(truth), optimizer=LBFGS, iterations=30)
+    fitted = history['far_detector']
+    for name in ('gain', 'blur', 'rotation'):
+        torch.testing.assert_close(fitted.values()[name][:, 0], truth[name].to(x.real.dtype), atol=1e-3, rtol=1e-2)
+    # The background unit (mean measured intensity) differs between the two models: compare offsets.
+    torch.testing.assert_close(fitted.total_background(), generator.total_background(), atol=1e-6, rtol=1e-2)
+    assert history['gain'].shape == (history['iteration'].numel(), 2, 1)
+    assert (history['gain'][0] == 1).all() and (history['rotation'][0] == 0).all()
+    torch.testing.assert_close(history['best_loss'], optimization.objective(
+        Measurement(x.abs()), history['far_detector'], plane_weights=(1., 1.))(out))

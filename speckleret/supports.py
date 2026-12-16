@@ -4,6 +4,24 @@ import math
 import torch
 import torch.nn.functional as F
 
+from . import transforms
+
+
+def autocorrelation_radius(far, level=1e-3):
+    """Radius at which the object autocorrelation falls below ``level`` times its peak.
+
+    The inverse FFT of the far intensity is the autocorrelation of the object;
+    for a disk of radius R it extends to 2R, so a disk support radius is half
+    the result. Uses the radial mean of the autocorrelation amplitude.
+    Returns [N, C] integer radii in pixels.
+    """
+    autocorrelation = transforms.inverse_fourier_transform(far.abs().square()).abs()
+    profile = transforms.radial_mean(autocorrelation)
+    below = profile < level * profile[..., :1]
+    if not below.any(dim=-1).all():
+        raise ValueError('The autocorrelation never falls below `level`.')
+    return below.long().argmax(dim=-1)
+
 
 def disk_support(field, radius, offset=(0, 0)):
     """Disk of ``radius`` pixels around the array center shifted by offset=(dy, dx)."""

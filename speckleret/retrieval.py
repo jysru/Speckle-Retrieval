@@ -50,6 +50,35 @@ def run(constraints, algorithm, iterations, init=None, *, record_every=10,
 
 
 @torch.no_grad()
+def average_runs(fields, reference=0, min_overlap=0.5):
+    """Average the runs (e.g. random restarts) of one reconstruction that agree with each other.
+
+    fields: [R, C, H, W], R >= 2 runs of the same image.
+    The overlap |<f_i, f_j>| / (|f_i| |f_j|) of two runs ignores their global
+    phase; 1 means the same field. A run whose median overlap with the others is
+    below ``min_overlap`` is treated as stuck and left out. Each kept run is
+    given the global phase that best matches it to run ``reference``, then the
+    kept runs are averaged. The mean attenuates what the runs disagree on.
+
+    Returns ``(mean, overlap, kept)``: mean [1, C, H, W], overlap [C, R, R],
+    kept [R, C] boolean.
+    """
+    runs, channels = fields.shape[:2]
+    flat = fields.flatten(2)
+    inner = torch.einsum('rcp,scp->crs', flat.conj(), flat)
+    norms = flat.norm(dim=-1).T
+    overlap = inner.abs() / (norms[:, :, None] * norms[:, None, :])
+    others = ~torch.eye(runs, dtype=torch.bool, device=fields.device)
+    median = overlap[:, others].reshape(channels, runs, runs - 1).quantile(0.5, dim=-1)
+    kept = (median >= min_overlap).T
+    if not kept.any(dim=0).all():
+        raise ValueError('No run agrees with the others: adjust the support or min_overlap.')
+    aligned = fields * torch.exp(1j * inner[:, :, reference].angle().T)[..., None, None]
+    mean = (aligned * kept[..., None, None]).sum(dim=0, keepdim=True) / kept.sum(dim=0)[..., None, None]
+    return mean, overlap, kept
+
+
+@torch.no_grad()
 def run_restarts(constraints, algorithm, iterations, restarts=4, generator=None,
                  score=None, **run_options):
     """`run` from several random starting phases; keep, per image, the best iterate.

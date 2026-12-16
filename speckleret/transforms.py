@@ -33,6 +33,40 @@ def fourier_gaussian_filter(field, alpha):
     return inverse_fourier_transform(fourier_transform(field) * window)
 
 
+def remove_tilt(field):
+    """Remove the linear phase that puts the far intensity centroid off the grid center.
+
+    Multiplies each image by the phase ramp that moves its far intensity
+    centroid (possibly fractional) to the center: the amplitude is unchanged.
+    """
+    intensity = fourier_transform(field).abs().square()
+    h, w = field.shape[-2:]
+    options = dict(device=field.device, dtype=intensity.dtype)
+    ky = torch.arange(h, **options) - h // 2
+    kx = torch.arange(w, **options) - w // 2
+    total = intensity.sum(dim=(-2, -1))
+    cy = (intensity.sum(dim=-1) * ky).sum(dim=-1) / total
+    cx = (intensity.sum(dim=-2) * kx).sum(dim=-1) / total
+    ramp = cy[..., None, None] * ky[:, None] / h + cx[..., None, None] * kx / w
+    return field * torch.exp(-2j * torch.pi * ramp)
+
+
+def radial_mean(image):
+    """Mean of real images over rings of integer radius about the centered origin (H // 2, W // 2).
+
+    Returns [N, C, R], ring r holding the pixels at a distance that rounds to r.
+    """
+    h, w = image.shape[-2:]
+    options = dict(device=image.device, dtype=image.dtype)
+    y = torch.arange(h, **options) - h // 2
+    x = torch.arange(w, **options) - w // 2
+    ring = torch.hypot(y[:, None], x).round().long().flatten()
+    counts = torch.bincount(ring)
+    sums = torch.zeros((*image.shape[:-2], len(counts)), **options)
+    sums.index_add_(-1, ring, image.flatten(-2))
+    return sums / counts.clamp_min(1)
+
+
 def apply_support(field, support):
     """Zero the field outside a boolean support (broadcastable to the field)."""
     return torch.where(support, field, 0)
