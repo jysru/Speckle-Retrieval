@@ -130,7 +130,10 @@ class FittedDetector(nn.Module):
         if 'rotation' in self.fit:
             intensity = _rotate(intensity, self.rotation)
         if 'blur' in self.fit:
-            intensity = _gaussian_blur(intensity, self.blur.clamp_min(0))
+            # Negative variances act as 0 but keep their gradient, so the blur can start
+            # from 0 and leave it (the gradient of clamp at its bound depends on the torch version).
+            variance = self.blur + (self.blur.clamp_min(0) - self.blur).detach()
+            intensity = _gaussian_blur(intensity, variance)
         return self.total_gain() * intensity + self.total_background()
 
     def values(self):
