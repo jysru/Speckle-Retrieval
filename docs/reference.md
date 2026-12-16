@@ -18,6 +18,39 @@ the exact arguments.
 - A global phase cannot be recovered; `metrics.quality` ignores it, and plots
   should align it for display only.
 
+## Experimental frames
+
+`preprocessing` turns camera frames (real intensities, last two dimensions
+`(H, W)`) into amplitudes ready for retrieval.
+
+- `window_size(wavelength, focal_length, near_pixel, far_pixel)`: grid size N
+  for which one far DFT bin is one far camera pixel, `lambda f / (dx_near dx_far)`,
+  with effective pixel sizes (binning and magnification included).
+- `feature_center(frame, threshold=0.05)`: `(row, column)` of the centroid of a
+  frame's bright features. The median is taken as the background and pixels
+  below `threshold` times the remaining peak are ignored, so the dark area does
+  not pull the centroid toward the frame center.
+- `crop(frame, size, center)`: window of `size` centered on `center`; raises if
+  it extends beyond the frame.
+- `estimate_background(frames, threshold)`: mean of the pixels darker than
+  `threshold` times the peak of the mean frame.
+- `prepare(frame, background, size, ...)`: background subtraction
+  (`to_amplitude`: negative values folded with `mode='abs'` or zeroed with
+  `'clip'`), amplitude binning (`bin_image`), alignment (`align`: flips, then a
+  rotation and a sub-pixel shift by one bilinear resampling), zero padding to
+  `size`, and unit-energy normalization. Returns `[1, 1, *size]`.
+
+A far-field shift only adds a linear phase to the near field, which the
+retrieval fits; a fractional shift also slightly blurs the far image through
+the bilinear resampling, so prefer integer shifts.
+
+`supports.autocorrelation_radius(far, level)` sizes a disk support: the inverse
+FFT of the far intensity is the object autocorrelation, which extends to twice
+the disk radius. It returns the radius at which its radial mean falls below
+`level` times its peak; the disk radius is half of it. The autocorrelation does
+not depend on where the object is, so the disk position must come from the
+near image.
+
 ## Measurements and losses (AD)
 
 `Measurement(data, kind, mask, weight, gain, background)` describes a detector
@@ -32,6 +65,24 @@ image with the model `expected = gain * |field|**2 + background`.
 Unobserved pixels (`mask=False`) may hold any value, NaN included; a zero
 `weight` is equivalent. `Measurement.amplitude()` gives the calibrated amplitude
 `sqrt((I - background) / gain)`, used for starting fields and projections.
+
+`FittedDetector(measurement, fit)` extends that model with learnable
+corrections, one value per image:
+
+`expected = gain_m * gain * blur(rotate(|field|**2)) + background_m + background * scale`
+
+where `gain_m` and `background_m` belong to the measurement and `scale` is the
+mean measured intensity of each image. `fit` lists the corrections to learn:
+
+| correction | meaning | start |
+| --- | --- | --- |
+| `'gain'` | factor on the measurement's gain | 1 |
+| `'background'` | offset, in units of `scale` | 0 |
+| `'blur'` | variance, in pixels², of a periodic Gaussian blur of the intensity (partial coherence, pixel response); negative values act as 0 | 0 |
+| `'rotation'` | angle in radians about `(H // 2, W // 2)`, counterclockwise as displayed | 0 |
+
+It can replace the measurement in any loss. `values()` returns the fitted
+corrections; `amplitude()` undoes gain and background only.
 
 Losses compare the field at the detector with a measurement and return `[N, C]`:
 
@@ -65,7 +116,16 @@ combinations. Pass options with `functools.partial`, e.g.
   `record_every` steps (plus the first and last), and `best_loss`,
   `best_iteration` per image.
 - **Propagation**: `forward(field)` can be any deterministic differentiable
-  model, including a different detector size. Only the field is optimized.
+  model, including a different detector size.
+- **Far detector corrections**: `fit_far_detector`, empty by default, names
+  the `FittedDetector` corrections fitted together with the field (any of
+  `'gain'`, `'background'`, `'blur'`, `'rotation'`). The history then also
+  holds each correction `[T, N, C]` and `far_detector`, set to the corrections
+  of the returned field, and the far metrics use the measurement corrected for
+  gain and background. No shift correction is needed: a far shift is a near
+  phase tilt, which the field fits. With few constraints, gain and background
+  can trade off against each other and the field can move to another solution:
+  check its overlap with the starting field.
 
 `optimization.hybrid_reconstruct` runs RAAR from several random starts, ranks
 every iterate per image with the same objective as the refinement (masks,
@@ -94,6 +154,7 @@ objects called as `algorithm(x, constraints)`:
 | `HPR(beta)` | hybrid projection reflection |
 | `RAAR(beta)` | beta ASR(x) + (1 - beta) P_M x |
 | `OSS(beta, n_stages, positivity, enforce_magnitude)` | HIO with staged smoothing outside the support |
+| `AP(near_weight)` | P_support(w P_S x + (1 - w) P_M x): least-squares compromise between both planes |
 
 By default HIO and OSS impose only the support; `enforce_magnitude=True` also
 imposes the measured near amplitude. Raw iterates of HIO, RAAR, DM and OSS keep

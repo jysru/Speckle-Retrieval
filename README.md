@@ -13,8 +13,8 @@ share the same data conventions and can be chained:
 Python 3.10 or newer. In a virtual environment:
 
 ```bash
-python -m pip install -e ".[plots]"   # package + matplotlib, as used by the notebooks
-python -m pip install -e ".[dev]"     # + test dependencies
+python -m pip install -e ".[notebooks]"   # package + matplotlib and scipy, as used by the notebooks
+python -m pip install -e ".[dev]"         # + test dependencies
 ```
 
 For a particular CUDA build, install the matching PyTorch wheel first.
@@ -30,6 +30,11 @@ For a particular CUDA build, install the matching PyTorch wheel first.
   beam stop, and detectors at a finite distance.
 - [Experimental data](notebooks/pytorch_reconstruction_experimental.ipynb):
   hollow-core fiber camera frames, with support, algorithm, and optimizer choices.
+- [Experimental RAAR + ER, then AD](notebooks/raar_er_experimental.ipynb): one
+  near/far camera pair; automatic window centering, a disk support sized from
+  the far-field autocorrelation, a batch of RAAR + ER runs averaged into a
+  consensus, then AD refinement against both planes, optionally fitting far
+  detector corrections (gain, background, blur, rotation).
 
 ## Quick start
 
@@ -73,15 +78,16 @@ from two intensity measurements, so compare several starts.
 
 | Module | Contents |
 | --- | --- |
-| `transforms` | Centered unitary FFTs, Fourier Gaussian filter, crop/pad, normalization |
+| `preprocessing` | Experimental frames to amplitudes: window centering, cropping, background, binning, alignment, Fourier window size |
+| `transforms` | Centered unitary FFTs, Fourier Gaussian filter, crop/pad, normalization, tilt removal, radial mean |
 | `propagation` | Angular-spectrum and Fresnel free-space propagation |
-| `supports` | Object supports: disk, square, threshold, shrinkwrap |
+| `supports` | Object supports: disk, square, threshold, shrinkwrap; disk radius from the far-field autocorrelation |
 | `initializers` | Starting fields (flat or random phases, experimental heuristics) |
-| `measurements` | `Measurement`: detector image, kind (amplitude/intensity/counts), mask, weights, gain, background |
+| `measurements` | `Measurement`: detector image, kind (amplitude/intensity/counts), mask, weights, gain, background; `FittedDetector`: learnable detector corrections |
 | `losses` | Data-fidelity losses for AD (normalized MSE, Huber, Pearson, Poisson) |
-| `projections` | `Constraints` and the algorithms ER, SF, HIO, DM, ASR, HPR, RAAR, OSS |
+| `projections` | `Constraints` and the algorithms ER, SF, HIO, DM, ASR, HPR, RAAR, OSS, AP |
 | `retrieval` | `run`, `run_restarts` and `average_runs` for projection algorithms |
-| `optimization` | `reconstruct` (AD) and `hybrid_reconstruct` (RAAR restarts, then AD) |
+| `optimization` | `reconstruct` (AD, optionally with far detector corrections) and `hybrid_reconstruct` (RAAR restarts, then AD) |
 | `metrics` | Per-image NMSE, Pearson correlation, overlap quality, R-factor |
 | `tracking` | Histories and per-image best fields shared by all solvers |
 | `noise`, `plots` | Simulation noise and matplotlib helpers |

@@ -18,6 +18,7 @@ classifiers = [
 
 [project.optional-dependencies]
 plots = ["matplotlib"]
+notebooks = ["matplotlib", "scipy"]
 dev = ["pytest>=7", "numpy"]
 
 [project.urls]
