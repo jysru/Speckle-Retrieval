@@ -14,6 +14,14 @@ def test_crop_takes_a_centered_window_and_rejects_overflow():
         preprocessing.crop(frame, (4, 4), (1, 5))
 
 
+def test_feature_center_finds_a_bright_disk_on_a_noisy_background():
+    generator = torch.Generator().manual_seed(0)
+    y, x = torch.meshgrid(torch.arange(120.), torch.arange(200.), indexing='ij')
+    disk = ((y - 40).square() + (x - 150).square() <= 15 ** 2).float()
+    frame = 10 + torch.rand(120, 200, generator=generator) + 50 * disk
+    assert preprocessing.feature_center(frame.numpy()) == (40, 150)
+
+
 def test_window_size_makes_one_dft_bin_one_far_pixel():
     near_pixel, far_pixel = 6.9e-6, 6.9e-6
     n = preprocessing.window_size(561.4e-9, 100e-3, near_pixel, far_pixel)

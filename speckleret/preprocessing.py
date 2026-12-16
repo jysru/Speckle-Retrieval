@@ -28,6 +28,24 @@ def crop(frame, size, center):
     return frame[..., top:top + size[0], left:left + size[1]]
 
 
+def feature_center(frame, threshold=0.05):
+    """(row, column) of the centroid of the bright features of a frame [H, W] (array or tensor), for `crop`.
+
+    The median is taken as the background (most of the frame is dark). Pixels
+    below ``threshold`` times the peak of the remaining intensity are ignored,
+    so the dark area does not pull the centroid toward the frame center.
+    """
+    frame = torch.as_tensor(frame, dtype=torch.float64)
+    intensity = (frame - frame.median()).clamp_min(0)
+    intensity = torch.where(intensity >= threshold * intensity.max(), intensity, 0)
+    rows = torch.arange(frame.shape[-2], dtype=frame.dtype)
+    columns = torch.arange(frame.shape[-1], dtype=frame.dtype)
+    total = intensity.sum()
+    row = (intensity.sum(dim=-1) * rows).sum() / total
+    column = (intensity.sum(dim=-2) * columns).sum() / total
+    return round(row.item()), round(column.item())
+
+
 def estimate_background(frames, threshold):
     """Mean intensity of the dark pixels, those below ``threshold`` times the peak of the mean frame."""
     mean_image = frames.reshape(-1, *frames.shape[-2:]).mean(dim=0)
