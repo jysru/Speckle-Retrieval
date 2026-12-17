@@ -20,6 +20,8 @@ Modules, from data to results:
   averaging runs that agree.
 - `optimization`: reconstruction by automatic differentiation, and the
   projection-then-refinement pipeline.
+- `pipelines`: complete procedures for particular setups in one call, e.g.
+  `pipelines.graphic` (NF/FF camera pair, RAAR + ER batch then AD, MATLAB export).
 - `metrics`: per-image error and agreement metrics.
 - `tracking`: histories and per-image best fields shared by the solvers.
 - `noise`, `plots`: simulation and display helpers.

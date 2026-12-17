@@ -35,6 +35,9 @@ For a particular CUDA build, install the matching PyTorch wheel first.
   the far-field autocorrelation, a batch of RAAR + ER runs averaged into a
   consensus, then AD refinement against both planes, optionally fitting far
   detector corrections (gain, background, blur, rotation).
+- [GRAFIC phase retrieval](notebooks/graphic_pr.ipynb): the same procedure in one
+  call, `speckleret.pipelines.graphic.run`, with its diagnostic plots, export of
+  the run to MATLAB, and a loop over a folder of shots.
 
 ## Quick start
 
@@ -88,6 +91,7 @@ from two intensity measurements, so compare several starts.
 | `projections` | `Constraints` and the algorithms ER, SF, HIO, DM, ASR, HPR, RAAR, OSS, AP |
 | `retrieval` | `run`, `run_restarts` and `average_runs` for projection algorithms |
 | `optimization` | `reconstruct` (AD, optionally with far detector corrections) and `hybrid_reconstruct` (RAAR restarts, then AD) |
+| `pipelines.graphic` | GRAFIC NF/FF camera pair, RAAR + ER batch then AD, in one call: `run(near_frame, far_frame, Settings(...))`, a `Result` with every stage, `Result.save_mat` for MATLAB |
 | `metrics` | Per-image NMSE, Pearson correlation, overlap quality, R-factor |
 | `tracking` | Histories and per-image best fields shared by all solvers |
 | `noise`, `plots` | Simulation noise and matplotlib helpers |
