@@ -38,6 +38,13 @@ For a particular CUDA build, install the matching PyTorch wheel first.
 - [GRAFIC phase retrieval](notebooks/graphic_pr.ipynb): the same procedure in one
   call, `speckleret.pipelines.graphic.run`, with its diagnostic plots, export of
   the run to MATLAB, and a loop over a folder of shots.
+- [GRAFIC transfer matrix](notebooks/graphic_tm.ipynb): the TM from the retrieved
+  basis fields, their unknown complex factors fitted to the retrieved multi-shot
+  fields of known input phases (cross-checked against the measured far fields),
+  tested on held-out shots, diagnosed (alignment, drift, saturation, limits of
+  the basis, input errors), analyzed by SVD, used to compute the phase-only
+  inputs for a target field, and saved for MATLAB as a matrix `y = A x` with
+  every multi-shot it predicts.
 
 ## Quick start
 
